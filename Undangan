@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Undangan Digital - [Nama Pasangan]</title>
+    <!-- Memuat Tailwind CSS CDN untuk styling modern dan responsif -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Memuat font elegan: Playfair Display dan Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&family=Playfair+Display:ital,wght@0,400..900;1,400..900&display=swap" rel="stylesheet">
+    <!-- Font Awesome untuk ikon -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    
+    <style>
+        /* Konfigurasi Tailwind CSS */
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary-gold': '#B8976E', /* Lebih kaya */
+                        'secondary-bg': '#F7F1EB', /* Ivory / Krem lembut */
+                        'dark-text': '#4A4A4A',
+                        'accent-dark': '#6B4F35',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        display: ['Playfair Display', 'serif'],
+                    },
+                    keyframes: {
+                        fadeInUp: {
+                            '0%': { opacity: '0', transform: 'translateY(20px)' },
+                            '100%': { opacity: '1', transform: 'translateY(0)' },
+                        },
+                        heartbeat: {
+                            '0%, 100%': { transform: 'scale(1)', opacity: '1' },
+                            '50%': { transform: 'scale(1.05)', opacity: '0.8' },
+                        }
+                    },
+                    animation: {
+                        fadeInUp: 'fadeInUp 1s ease-out forwards',
+                        heartbeat: 'heartbeat 1.5s ease-in-out infinite',
+                        delay1: 'fadeInUp 1s ease-out forwards 0.2s',
+                        delay2: 'fadeInUp 1s ease-out forwards 0.4s',
+                    }
+                }
+            }
+        }
+        /* Custom CSS */
+        body {
+            background-color: #F7F1EB; /* secondary-bg */
+            color: #4A4A4A; /* dark-text */
+            min-height: 100vh;
+        }
+
+        /* Styling untuk Cover Undangan */
+        #cover-screen {
+            background-color: #F7F1EB;
+            /* Placeholder: Ganti dengan gambar cover pernikahan yang elegan */
+            background-image: linear-gradient(rgba(0,0,0,0.2), rgba(0,0,0,0.4)), url('https://placehold.co/600x800/B8976E/FFFFFF/png?text=Cover+Image');
+            background-size: cover;
+            background-position: center;
+            opacity: 0;
+            transition: opacity 1s ease-in-out;
+        }
+        #cover-screen.ready {
+            opacity: 1;
+        }
+
+        /* Efek fade-in untuk setiap bagian utama */
+        .section {
+            opacity: 0;
+            transform: translateY(20px);
+            transition: opacity 0.8s ease-out, transform 0.8s ease-out;
+        }
+        .section.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        /* Scrollbar tersembunyi */
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .hide-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        
+        /* Gaya Blok Waktu Countdown */
+        .time-block {
+             background-color: #B8976E; /* primary-gold */
+             box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+             transition: transform 0.3s;
+        }
+        .time-block:hover {
+             transform: translateY(-3px);
+        }
+    </style>
+    
+    <!-- Skrip Firebase dan Inisialisasi -->
+    <script type="module">
+        // Import Firebase modules
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, onSnapshot, collection, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Atur log level ke Debug
+        setLogLevel('Debug');
+
+        // Global variables provided by the environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId;
+        
+        /**
+         * Menginisialisasi Firebase dan melakukan otentikasi.
+         */
+        async function initializeFirebase() {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                // Otentikasi
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                // Tunggu status otentikasi
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        console.log("Firebase initialized. User ID:", userId);
+                        // Tampilkan User ID di UI (wajib)
+                        document.getElementById('user-id-display').textContent = `ID Anda: ${userId}`;
+                        setupGuestBookListener();
+                    } else {
+                        console.log("No user signed in.");
+                    }
+                });
+            } catch (error) {
+                console.error("Error initializing Firebase or signing in:", error);
+                showSystemMessage("Terjadi kesalahan saat memuat sistem ucapan: " + error.message);
+            }
+        }
+
+        /**
+         * Menampilkan pesan sistem di modal/div khusus (menggantikan alert()).
+         * @param {string} message 
+         */
+        function showSystemMessage(message, isError = false) {
+            const msgBox = document.getElementById('system-message-box');
+            const msgText = document.getElementById('system-message-text');
+            
+            msgBox.classList.remove('bg-red-600', 'bg-green-600', 'hidden');
+            msgBox.classList.add(isError ? 'bg-red-600' : 'bg-green-600');
+
+            msgText.textContent = message;
+            
+            // Hapus kelas 'hidden' untuk menampilkan
+            msgBox.classList.remove('hidden');
+            
+            // Sembunyikan setelah 5 detik
+            setTimeout(() => {
+                msgBox.classList.add('hidden');
+            }, 5000);
+        }
+
+        /**
+         * Mengatur listener real-time untuk ucapan tamu.
+         */
+        function setupGuestBookListener() {
+            if (!db) {
+                console.error("Firestore not initialized for listener.");
+                return;
+            }
+            
+            const wishesCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'guest_wishes');
+            const wishesListElement = document.getElementById('wishes-list');
+            
+            // Query: Ambil semua dokumen
+            const q = query(wishesCollectionRef);
+
+            // Listener real-time
+            onSnapshot(q, (snapshot) => {
+                wishesListElement.innerHTML = ''; // Bersihkan daftar lama
+                let wishesHtml = '';
+                let index = 0;
+
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const timestamp = data.timestamp ? new Date(data.timestamp.seconds * 1000).toLocaleString('id-ID') : 'Baru saja';
+                    
+                    // Gunakan animation-delay agar setiap ucapan muncul bergantian
+                    wishesHtml += `
+                        <div class="bg-white p-4 mb-3 rounded-xl shadow-lg border-l-4 border-accent-dark hover:shadow-xl transition duration-300" 
+                             style="animation: fadeInUp 0.8s ease-out forwards ${0.1 * index}s; opacity:0;">
+                            <p class="font-bold text-lg text-primary-gold">${data.guestName || 'Tamu Rahasia'}</p>
+                            <p class="text-dark-text mt-1 italic leading-relaxed">${data.wish}</p>
+                            <p class="text-xs text-gray-500 mt-2">${timestamp}</p>
+                        </div>
+                    `;
+                    index++;
+                });
+                
+                wishesListElement.innerHTML = wishesHtml;
+                
+            }, (error) => {
+                console.error("Error listening to guest wishes:", error);
+                showSystemMessage("Gagal memuat ucapan tamu: " + error.message, true);
+            });
+        }
+
+        /**
+         * Mengirim ucapan tamu ke Firestore.
+         */
+        window.submitWish = async () => {
+            if (!userId) {
+                showSystemMessage("Harap tunggu, sistem otentikasi sedang dimuat...");
+                return;
+            }
+
+            const name = document.getElementById('guest-name').value.trim();
+            const wish = document.getElementById('guest-wish').value.trim();
+            
+            if (!name || !wish) {
+                showSystemMessage("Nama dan Ucapan harus diisi.", true);
+                return;
+            }
+
+            const wishesCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'guest_wishes');
+            const submitButton = document.getElementById('submit-wish-btn');
+            submitButton.disabled = true;
+            submitButton.textContent = 'Mengirim...';
+
+            try {
+                await addDoc(wishesCollectionRef, {
+                    guestName: name,
+                    wish: wish,
+                    timestamp: serverTimestamp(),
+                    userId: userId,
+                });
+
+                document.getElementById('guest-name').value = '';
+                document.getElementById('guest-wish').value = '';
+                showSystemMessage("Ucapan berhasil dikirim!");
+            } catch (error) {
+                console.error("Error submitting wish:", error);
+                showSystemMessage("Gagal mengirim ucapan: " + error.message, true);
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent = 'Kirim Ucapan';
+            }
+        };
+
+        // Mulai inisialisasi
+        initializeFirebase();
+
+        // Variabel global untuk fungsionalitas non-Firebase
+        let countdownInterval;
+        const targetDate = new Date("October 26, 2025 10:00:00").getTime(); // Ganti dengan tanggal pernikahan Anda
+
+        /**
+         * Memulai hitungan mundur.
+         */
+        function startCountdown() {
+            const countdownEl = document.getElementById('countdown');
+            if (!countdownEl) return;
+
+            countdownInterval = setInterval(function() {
+                const now = new Date().getTime();
+                const distance = targetDate - now;
+
+                if (distance < 0) {
+                    clearInterval(countdownInterval);
+                    countdownEl.innerHTML = "<span class='text-primary-gold font-display text-2xl font-bold'>ACARA SEDANG BERLANGSUNG!</span>";
+                    return;
+                }
+
+                const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+                const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+                const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+                countdownEl.innerHTML = `
+                    <div class="flex justify-center space-x-3 text-center">
+                        ${createTimeBlock(days, 'Hari')}
+                        ${createTimeBlock(hours, 'Jam')}
+                        ${createTimeBlock(minutes, 'Menit')}
+                        ${createTimeBlock(seconds, 'Detik')}
+                    </div>
+                `;
+            }, 1000);
+        }
+
+        /**
+         * Helper untuk membuat blok waktu hitungan mundur.
+         */
+        function createTimeBlock(value, label) {
+            return `
+                <div class="time-block p-3 md:p-4 text-white rounded-xl shadow-md w-16 md:w-20 transition duration-300">
+                    <p class="font-display text-2xl md:text-3xl font-bold">${String(value).padStart(2, '0')}</p>
+                    <p class="text-xs uppercase">${label}</p>
+                </div>
+            `;
+        }
+
+        /**
+         * Menangani pembukaan undangan.
+         */
+        window.openInvitation = () => {
+            const cover = document.getElementById('cover-screen');
+            const main = document.getElementById('main-content');
+            
+            // Sembunyikan cover dengan transisi
+            cover.style.opacity = '0';
+            setTimeout(() => {
+                cover.classList.add('hidden');
+                main.classList.remove('hidden');
+                
+                // Mulai fitur setelah cover hilang
+                startCountdown();
+                playBgm();
+                
+                // Tampilkan bagian-bagian utama secara berurutan
+                document.querySelectorAll('.section').forEach((el, index) => {
+                    setTimeout(() => {
+                        el.classList.add('visible');
+                    }, index * 150); // Penundaan lebih cepat
+                });
+                
+            }, 800); 
+        };
+
+        /**
+         * Memainkan musik latar (BGM).
+         */
+        function playBgm() {
+            const audio = document.getElementById('bgm-audio');
+            audio.volume = 0.4;
+            audio.loop = true;
+            audio.play().catch(error => {
+                console.log("Autoplay diblokir:", error);
+                document.getElementById('music-toggle').classList.remove('hidden');
+            });
+        }
+        
+        /**
+         * Toggle Musik.
+         */
+        window.toggleMusic = () => {
+            const audio = document.getElementById('bgm-audio');
+            const icon = document.getElementById('music-icon');
+            if (audio.paused) {
+                audio.play();
+                icon.classList.remove('fa-volume-mute');
+                icon.classList.add('fa-volume-up');
+            } else {
+                audio.pause();
+                icon.classList.remove('fa-volume-up');
+                icon.classList.add('fa-volume-mute');
+            }
+        };
+
+        // Pastikan cover siap untuk transisi
+        window.addEventListener('load', () => {
+            document.getElementById('cover-screen').classList.add('ready');
+        });
+
+    </script>
+</head>
+
+<body class="font-sans min-h-screen">
+    
+    <!-- SYSTEM MESSAGE BOX (Pengganti alert()) -->
+    <div id="system-message-box" class="fixed top-4 right-4 text-white p-4 rounded-lg shadow-xl z-[100] hidden transition duration-300 ease-in-out">
+        <p id="system-message-text" class="font-bold"></p>
+    </div>
+
+    <!-- AUDIO BGM -->
+    <!-- Ganti URL ini dengan tautan lagu "Bergema Sampai Selamanya" yang valid -->
+    <audio id="bgm-audio" src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3" preload="auto"></audio>
+    
+    <!-- FLOATING MUSIC TOGGLE BUTTON -->
+    <button id="music-toggle" onclick="toggleMusic()" class="fixed bottom-4 right-4 z-50 p-4 bg-accent-dark text-white rounded-full shadow-2xl hover:bg-primary-gold transition duration-200 animate-heartbeat">
+        <i id="music-icon" class="fas fa-volume-mute text-lg"></i>
+    </button>
+    
+    <!-- 1. COVER SCREEN (Gerbang Pembuka Undangan) -->
+    <section id="cover-screen" class="fixed inset-0 flex items-center justify-center z-50 h-screen">
+        <div class="text-center p-8 text-white">
+            <p class="text-xl font-sans mb-3 text-white opacity-0 animate-fadeInUp">Kepada Yth.</p>
+            <h1 class="text-3xl md:text-5xl font-display font-bold mb-8 tracking-wider text-primary-gold opacity-0 animate-delay1">
+                Bapak/Ibu/Saudara/i
+            </h1>
+            <p class="text-2xl md:text-3xl font-display italic mb-10 text-white opacity-0 animate-delay2">[Nama Tamu]</p>
+            
+            <button onclick="openInvitation()" class="px-10 py-4 bg-primary-gold text-white font-bold rounded-full shadow-2xl hover:shadow-primary-gold/50 transition duration-300 transform hover:scale-105 opacity-0 animate-fadeInUp" style="animation-delay: 0.8s;">
+                <i class="fas fa-envelope-open-text mr-2"></i> Buka Undangan
+            </button>
+        </div>
+    </section>
+
+    <!-- 2. MAIN CONTENT (Tersembunyi di awal) -->
+    <main id="main-content" class="hidden max-w-lg mx-auto p-4 md:p-8 space-y-12 hide-scrollbar">
+        
+        <!-- HEADER / NAMA PASANGAN -->
+        <section id="header-section" class="section text-center pt-10">
+            <p class="text-md font-sans italic mb-3">Dengan memohon Rahmat dan Ridho Allah SWT,</p>
+            <p class="text-lg font-sans mb-8 leading-relaxed">Kami mengundang Bapak/Ibu/Saudara/i untuk menghadiri <span class="font-bold text-primary-gold">Walimatul Ursy</span> putra-putri kami:</p>
+            
+            <h2 class="font-display text-7xl md:text-8xl font-light text-primary-gold my-10 animate-heartbeat">
+                Rizky <span class="text-accent-dark text-4xl">&</span> Sarah
+            </h2>
+            
+            <p class="text-md font-sans mb-10">
+                <span class="block text-accent-dark font-semibold">Putra dari Bpk. Budi & Ibu Ani</span>
+                <span class="block text-accent-dark font-semibold">Putri dari Bpk. Herman & Ibu Siti</span>
+            </p>
+
+            <!-- SVG Elemen Dekoratif -->
+            <svg class="w-full h-4 text-primary-gold mx-auto" viewBox="0 0 100 10" preserveAspectRatio="none">
+                <path d="M 0 5 Q 25 0, 50 5 T 100 5" stroke="currentColor" fill="none" stroke-width="1" />
+            </svg>
+        </section>
+
+        <!-- COUNTDOWN TIMER -->
+        <section id="countdown-section" class="section text-center p-6 bg-white rounded-xl shadow-lg">
+            <h3 class="font-display text-3xl font-bold mb-6 text-accent-dark">Menghitung Detik Bahagia</h3>
+            <div id="countdown" class="flex justify-center">
+                <!-- Countdown akan diisi oleh JavaScript -->
+            </div>
+        </section>
+
+        <!-- DETAIL ACARA -->
+        <section id="event-section" class="section text-center p-4">
+            <h3 class="font-display text-4xl font-bold mb-10 text-primary-gold">Catat Tanggalnya</h3>
+            
+            <!-- AKAD NIKAH -->
+            <div class="bg-white p-6 rounded-xl shadow-2xl mb-8 transform hover:scale-[1.02] transition duration-500 border-b-4 border-primary-gold">
+                <i class="fas fa-hand-holding-heart text-4xl text-primary-gold mb-4 animate-heartbeat" style="animation-duration: 2s;"></i>
+                <h4 class="font-display text-3xl font-semibold mb-2 text-accent-dark">Akad Nikah</h4>
+                <p class="font-sans text-lg font-bold">Sabtu, 26 Oktober 2025</p>
+                <p class="font-sans text-md mb-4">Pukul 10.00 WIB</p>
+                <p class="font-sans italic text-gray-600 mb-4">Masjid Raya At-Taqwa, Jakarta Selatan</p>
+                <a href="#" target="_blank" class="mt-4 inline-block text-primary-gold border-2 border-primary-gold px-5 py-2 rounded-full text-sm font-semibold hover:bg-primary-gold hover:text-white transition duration-300 shadow-md">Lihat Lokasi <i class="fas fa-location-dot ml-1"></i></a>
+            </div>
+            
+            <!-- RESEPSI -->
+            <div class="bg-white p-6 rounded-xl shadow-2xl transform hover:scale-[1.02] transition duration-500 border-b-4 border-primary-gold">
+                <i class="fas fa-champagne-glasses text-4xl text-primary-gold mb-4 animate-heartbeat" style="animation-duration: 2s; animation-delay: 0.5s;"></i>
+                <h4 class="font-display text-3xl font-semibold mb-2 text-accent-dark">Resepsi</h4>
+                <p class="font-sans text-lg font-bold">Sabtu, 26 Oktober 2025</p>
+                <p class="font-sans text-md mb-4">Pukul 12.00 - 16.00 WIB</p>
+                <p class="font-sans italic text-gray-600 mb-4">Balai Kartini, Jakarta</p>
+                <a href="#" target="_blank" class="mt-4 inline-block text-primary-gold border-2 border-primary-gold px-5 py-2 rounded-full text-sm font-semibold hover:bg-primary-gold hover:text-white transition duration-300 shadow-md">Lihat Lokasi <i class="fas fa-location-dot ml-1"></i></a>
+            </div>
+        </section>
+
+        <!-- PROTOKOL KESEHATAN -->
+        <section id="prokes-section" class="section text-center p-6 bg-accent-dark text-white rounded-xl shadow-xl">
+            <h3 class="font-display text-3xl font-bold mb-4">Protokol Kesehatan</h3>
+            <p class="mb-6 italic">Demi kenyamanan bersama, mohon ikuti anjuran kami:</p>
+            <div class="grid grid-cols-3 gap-4">
+                <div class="text-center p-2">
+                    <i class="fas fa-head-side-mask text-4xl mb-2 text-primary-gold"></i>
+                    <p class="text-sm font-semibold">Kenakan Masker</p>
+                </div>
+                <div class="text-center p-2">
+                    <i class="fas fa-hands-wash text-4xl mb-2 text-primary-gold"></i>
+                    <p class="text-sm font-semibold">Jaga Kebersihan</p>
+                </div>
+                <div class="text-center p-2">
+                    <i class="fas fa-user-friends text-4xl mb-2 text-primary-gold"></i>
+                    <p class="text-sm font-semibold">Jaga Jarak</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- UCAPAN/BUKU TAMU (Menggunakan Firestore) -->
+        <section id="guest-book-section" class="section p-4">
+            <h3 class="font-display text-4xl font-bold text-center mb-8 text-primary-gold">Buku Tamu & Doa Restu</h3>
+            
+            <!-- Form Pengiriman Ucapan -->
+            <div class="bg-white p-6 rounded-xl shadow-2xl mb-8 border-t-8 border-primary-gold/50">
+                <p id="user-id-display" class="text-xs text-gray-500 mb-4">ID Anda: Loading...</p>
+                <input type="text" id="guest-name" placeholder="Nama Anda (Wajib)" 
+                       class="w-full p-3 mb-4 border border-gray-300 rounded-lg focus:ring-primary-gold focus:border-primary-gold transition duration-200 shadow-inner">
+                <textarea id="guest-wish" rows="4" placeholder="Tuliskan doa dan ucapan terbaik Anda di sini..."
+                          class="w-full p-3 mb-4 border border-gray-300 rounded-lg focus:ring-primary-gold focus:border-primary-gold transition duration-200 shadow-inner"></textarea>
+                <button id="submit-wish-btn" onclick="submitWish()" 
+                        class="w-full bg-accent-dark text-white font-bold py-3 rounded-full shadow-lg hover:bg-primary-gold transition duration-300 transform hover:scale-[1.01]">
+                    Kirim Ucapan
+                </button>
+            </div>
+
+            <!-- Daftar Ucapan -->
+            <h4 class="font-display text-2xl font-semibold mb-4 text-accent-dark">Untaian Doa:</h4>
+            <div id="wishes-list" class="space-y-4">
+                <!-- Ucapan akan dimuat di sini oleh onSnapshot (JavaScript) -->
+                <div class="text-center text-gray-500 italic p-4">Memuat ucapan...</div>
+            </div>
+        </section>
+        
+        <!-- FOOTER -->
+        <section class="section text-center py-10">
+             <!-- SVG Elemen Dekoratif -->
+            <svg class="w-full h-4 text-primary-gold mx-auto rotate-180 mb-6" viewBox="0 0 100 10" preserveAspectRatio="none">
+                <path d="M 0 5 Q 25 0, 50 5 T 100 5" stroke="currentColor" fill="none" stroke-width="1" />
+            </svg>
+            <p class="text-sm italic mb-4 leading-relaxed">Merupakan suatu kehormatan dan kebahagiaan bagi kami, apabila Bapak/Ibu/Saudara/i berkenan hadir dan memberikan doa restu.</p>
+            <p class="mt-4 font-display font-bold text-xl text-accent-dark">Terima Kasih</p>
+            <p class="text-sm font-sans mt-2">Wassalamu'alaikum Warahmatullahi Wabarakatuh</p>
+        </section>
+        
+    </main>
+
+</body>
+</html>
+
